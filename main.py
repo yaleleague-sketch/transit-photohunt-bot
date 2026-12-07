@@ -116,4 +116,83 @@ async def cmd_rules(msg: Message):
 
 @dp.message(Command("мой"))
 async def cmd_my(msg: Message):
-    await save_user(msg.from_user.id, msg.from
+    await save_user(msg.from_user.id, msg.from_user.full_name)
+    r = await get_route()
+    pts = await month_points(msg.from_user.id)
+    today_list = [t for t in ALL_TYPES if await already_today(msg.from_user.id, t)]
+    done = " ".join(EMOJI[t] for t in today_list) or "пока ничего"
+    eb_month = await early_bird_count(msg.from_user.id)
+    text = "👤 Твой прогресс\nМаршрут месяца: №" + str(r) + "\nБаллов за месяц: " + str(pts) + "\nЗасчитано сегодня: " + done
+    if eb_month > 0:
+        text = text + "\n🏅 Ранних пташек в этом месяце: " + str(eb_month)
+    await msg.answer(text)
+
+@dp.message(Command("топ"))
+async def cmd_top(msg: Message):
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT s.user_id, COUNT(*) c, u.name FROM scores s LEFT JOIN users u ON u.user_id=s.user_id WHERE s.date LIKE ? GROUP BY s.user_id ORDER BY c DESC LIMIT 10", (cur_month()+"-%",))
+        rows = await cur.fetchall()
+    if not rows:
+        await msg.answer("Пока никто не набрал баллов. Вперёд! 🚎")
+        return
+    medals = ["🥇", "🥈", "🥉"]
+    lines = []
+    for i in range(len(rows)):
+        name = rows[i][2] or "Аноним"
+        score = rows[i][1]
+        if i < 3:
+            lines.append(medals[i] + " " + name + " — " + str(score))
+        else:
+            lines.append(str(i+1) + " " + name + " — " + str(score))
+    await msg.answer("🏆 Рейтинг:\n" + "\n".join(lines))
+
+@dp.message(Command("маршрут"))
+async def cmd_route(msg: Message):
+    username = msg.from_user.username or ""
+    if "@" + username != ADMIN:
+        await msg.answer("Только админ может менять маршрут")
+        return
+    parts = msg.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await msg.answer("Формат: /маршрут 17")
+        return
+    await set_route(int(parts[1]))
+    await msg.answer("✅ Маршрут месяца: №" + parts[1])
+
+@dp.message(F.photo)
+async def on_photo(msg: Message):
+    if msg.from_user.is_bot:
+        return
+    if msg.chat.type in ("group", "supergroup"):
+        await set_chat_id(msg.chat.id)
+    await save_user(msg.from_user.id, msg.from_user.full_name)
+    r = await get_route()
+    cap = msg.caption or ""
+    tags = [t.lower() for t in re.findall(r"#(\w+)", cap)]
+    num = next((t for t in tags if t.isdigit()), None)
+    ttype = next((TYPES[t] for t in tags if t in TYPES), None)
+    if not num or not ttype:
+        await react(msg, "👎")
+        return
+    if int(num) != r:
+        await react(msg, "👎")
+        return
+    if await already_today(msg.from_user.id, ttype):
+        await react(msg, "🤔")
+        return
+    await add_score(msg.from_user.id, ttype)
+    await react(msg, "👍")
+    cnt = await count_today(msg.from_user.id)
+    if cnt == 4:
+        is_first = await check_early_bird(msg.from_user.id)
+        if is_first:
+            await msg.answer("🏅 Поздравляем! Ты первая сегодня собрала все 4 вида транспорта! Ранняя пташка дня!")
+
+async def main():
+    await init_db()
+    await get_route()
+    print("Bot starting...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
