@@ -36,6 +36,7 @@ async def init_db():
         await db.execute("CREATE TABLE IF NOT EXISTS seasons(month TEXT PRIMARY KEY, route INT)")
         await db.execute("CREATE TABLE IF NOT EXISTS users(user_id INT PRIMARY KEY, name TEXT)")
         await db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, val TEXT)")
+        await db.execute("CREATE TABLE IF NOT EXISTS early_bird(user_id INT, date TEXT PRIMARY KEY)")
         await db.commit()
 
 async def get_route():
@@ -69,6 +70,11 @@ async def add_score(uid, ttype):
         await db.execute("INSERT OR IGNORE INTO scores(user_id,date,ttype) VALUES(?,?,?)", (uid, today(), ttype))
         await db.commit()
 
+async def count_today(uid):
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM scores WHERE user_id=? AND date=?", (uid, today()))
+        return (await cur.fetchone())[0]
+
 async def month_points(uid):
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute("SELECT COUNT(*) FROM scores WHERE user_id=? AND date LIKE ?", (uid, cur_month()+"-%"))
@@ -78,6 +84,20 @@ async def set_chat_id(cid):
     async with aiosqlite.connect(DB) as db:
         await db.execute("INSERT OR REPLACE INTO settings(key,val) VALUES('chat_id',?)", (str(cid),))
         await db.commit()
+
+async def check_early_bird(uid):
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT 1 FROM early_bird WHERE date=?", (today(),))
+        if await cur.fetchone():
+            return False
+        await db.execute("INSERT INTO early_bird(user_id,date) VALUES(?,?)", (uid, today()))
+        await db.commit()
+        return True
+
+async def early_bird_count(uid):
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM early_bird WHERE user_id=? AND date LIKE ?", (uid, cur_month()+"-%"))
+        return (await cur.fetchone())[0]
 
 async def react(msg, emoji):
     try:
@@ -95,73 +115,4 @@ async def cmd_start(msg: Message):
 async def cmd_rules(msg: Message):
     r = await get_route()
     await msg.answer(
-        f"📸 ФОТООХОТА МЕСЯЦА\n\nМаршрут месяца: №{r}\n\n"
-        "Кидай фото транспорта этого маршрута с двумя хэштегами:\n"
-        f"#{r} #троллейбус\n\nВиды: троллейбус, трамвай, автобус, маршрутка.\n"
-        "За каждый вид — 1 балл в день (максимум 4 в сутки).\n"
-        "Повторы в тот же день не считаются.\n\n"
-        "Команды: /мой /топ"
-    )
-
-@dp.message(Command("мой"))
-async def cmd_my(msg: Message):
-    await save_user(msg.from_user.id, msg.from_user.full_name)
-    r = await get_route()
-    pts = await month_points(msg.from_user.id)
-    today_list = [t for t in ALL_TYPES if await already_today(msg.from_user.id, t)]
-    done = " ".join(EMOJI[t] for t in today_list) or "пока ничего"
-    await msg.answer(f"👤 Твой прогресс\nМаршрут месяца: №{r}\nБаллов за месяц: {pts}\nЗасчитано сегодня: {done}")
-
-@dp.message(Command("топ"))
-async def cmd_top(msg: Message):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT s.user_id, COUNT(*) c, u.name FROM scores s "
-            "LEFT JOIN users u ON u.user_id=s.user_id "
-            "WHERE s.date LIKE ? GROUP BY s.user_id ORDER BY c DESC LIMIT 10", (cur_month()+"-%"))
-        rows = await cur.fetchall()
-    if not rows:
-        await msg.answer("Пока никто не набрал баллов. Вперёд! 🚎"); return
-    medals = ["🥇","🥈","🥉"]
-    lines = [f"{medals[i] if i<3 else (i+1)} {rows[i][2] or 'Аноним'} — {rows[i][1]}" for i in range(len(rows))]
-    await msg.answer("🏆 Рейтинг:\n" + "\n".join(lines))
-
-@dp.message(Command("маршрут"))
-async def cmd_route(msg: Message):
-    username = msg.from_user.username or ""
-    if "@" + username != ADMIN:
-        await msg.answer("Только админ может менять маршрут"); return
-    parts = msg.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await msg.answer("Формат: /маршрут 17"); return
-    await set_route(int(parts[1]))
-    await msg.answer(f"✅ Маршрут месяца: №{parts[1]}")
-
-@dp.message(F.photo)
-async def on_photo(msg: Message):
-    if msg.from_user.is_bot: return
-    if msg.chat.type in ("group", "supergroup"):
-        await set_chat_id(msg.chat.id)
-    await save_user(msg.from_user.id, msg.from_user.full_name)
-    r = await get_route()
-    cap = msg.caption or ""
-    tags = [t.lower() for t in re.findall(r"#(\w+)", cap)]
-    num = next((t for t in tags if t.isdigit()), None)
-    ttype = next((TYPES[t] for t in tags if t in TYPES), None)
-    if not num or not ttype:
-        await react(msg, "👎"); return
-    if int(num) != r:
-        await react(msg, "👎"); return
-    if await already_today(msg.from_user.id, ttype):
-        await react(msg, "🤔"); return
-    await add_score(msg.from_user.id, ttype)
-    await react(msg, "👍")
-
-async def main():
-    await init_db()
-    await get_route()
-    print("Bot starting...")
-    await dp.start_polling(bot)
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        f"📸 ФОТООХОТА МЕСЯЦ
