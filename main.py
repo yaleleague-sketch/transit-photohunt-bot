@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import Message, ReactionTypeEmoji
+from aiogram.types import Message
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN = "@Mary_stk"
@@ -96,12 +96,6 @@ async def early_bird_count(uid):
         cur = await db.execute("SELECT COUNT(*) FROM early_bird WHERE user_id=? AND date LIKE ?", (uid, cur_month()+"-%"))
         return (await cur.fetchone())[0]
 
-async def react(msg, emoji):
-    try:
-        await bot.set_message_reaction(chat_id=msg.chat.id, message_id=msg.message_id, reaction=[ReactionTypeEmoji(emoji=emoji)])
-    except Exception as e:
-        print("Reaction error:", e)
-
 @dp.message(Command("start"))
 async def cmd_start(msg: Message):
     r = await get_route()
@@ -161,6 +155,7 @@ async def cmd_route(msg: Message):
 
 @dp.message(F.photo)
 async def on_photo(msg: Message):
+    print("Получено фото от:", msg.from_user.full_name, "в чате:", msg.chat.title)
     if msg.from_user.is_bot:
         return
     if msg.chat.type in ("group", "supergroup"):
@@ -172,21 +167,24 @@ async def on_photo(msg: Message):
     num = next((t for t in tags if t.isdigit()), None)
     ttype = next((TYPES[t] for t in tags if t in TYPES), None)
     if not num or not ttype:
-        await react(msg, "👎")
+        await msg.answer("👎 Неверные хэштеги. Формат: #" + str(r) + " #троллейбус")
         return
     if int(num) != r:
-        await react(msg, "👎")
+        await msg.answer("👎 Неверный маршрут. Нужен #" + str(r))
         return
     if await already_today(msg.from_user.id, ttype):
-        await react(msg, "🤔")
+        await msg.answer("🤔 " + EMOJI[ttype] + " уже был засчитан сегодня")
         return
     await add_score(msg.from_user.id, ttype)
-    await react(msg, "👍")
     cnt = await count_today(msg.from_user.id)
     if cnt == 4:
         is_first = await check_early_bird(msg.from_user.id)
         if is_first:
             await msg.answer("🏅 Поздравляем! Ты первая сегодня собрала все 4 вида транспорта! Ранняя пташка дня!")
+        else:
+            await msg.answer("✅ " + EMOJI[ttype] + " засчитан! Все 4 вида собраны!")
+    else:
+        await msg.answer("✅ " + EMOJI[ttype] + " засчитан! Баллов сегодня: " + str(cnt) + "/4")
 
 async def main():
     await init_db()
