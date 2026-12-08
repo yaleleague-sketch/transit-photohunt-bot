@@ -10,6 +10,7 @@ from threading import Thread
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN = "@Mary_stk"
+ROUTE_NUMBER = int(os.getenv("ROUTE_NUMBER", "18"))
 TZ = ZoneInfo("Europe/Moscow")
 ROUTES = [3,7,12,15,16,17,18,22,23,25,27,28,29,31,36,39,40,45,47,52,55,56,59,63,64,65,67,68,69]
 TYPES = {"троллейбус":"trolleybus","trolleybus":"trolleybus","трамвай":"tram","tram":"tram","автобус":"bus","bus":"bus","маршрутка":"minibus","minibus":"minibus"}
@@ -22,7 +23,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot is running!"
+    return "Bot is running! Route: " + str(ROUTE_NUMBER)
 
 def run_flask():
     app.run(host='0.0.0.0', port=8080)
@@ -39,27 +40,9 @@ def cur_month():
 async def init_db():
     async with aiosqlite.connect(DB) as db:
         await db.execute("CREATE TABLE IF NOT EXISTS scores(user_id INT, date TEXT, ttype TEXT, PRIMARY KEY(user_id,date,ttype))")
-        await db.execute("CREATE TABLE IF NOT EXISTS seasons(month TEXT PRIMARY KEY, route INT)")
         await db.execute("CREATE TABLE IF NOT EXISTS users(user_id INT PRIMARY KEY, name TEXT)")
         await db.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, val TEXT)")
         await db.execute("CREATE TABLE IF NOT EXISTS early_bird(user_id INT, date TEXT PRIMARY KEY)")
-        await db.commit()
-
-async def get_route():
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("SELECT route FROM seasons WHERE month=?", (cur_month(),))
-        row = await cur.fetchone()
-        if row:
-            return row[0]
-    r = random.choice(ROUTES)
-    async with aiosqlite.connect(DB) as db:
-        await db.execute("INSERT OR REPLACE INTO seasons(month,route) VALUES(?,?)", (cur_month(), r))
-        await db.commit()
-    return r
-
-async def set_route(r):
-    async with aiosqlite.connect(DB) as db:
-        await db.execute("INSERT OR REPLACE INTO seasons(month,route) VALUES(?,?)", (cur_month(), r))
         await db.commit()
 
 async def save_user(uid, name):
@@ -108,25 +91,22 @@ async def early_bird_count(uid):
 
 @dp.message(Command("start"))
 async def cmd_start(msg: Message):
-    r = await get_route()
-    text = "🚎 Я бот Фотоохоты!\nМаршрут месяца: №" + str(r) + "\n\nКидай фото в чат с хэштегами #номер #вид.\nКоманды: /мой /топ /правила"
+    text = "🚎 Я бот Фотоохоты!\nМаршрут месяца: №" + str(ROUTE_NUMBER) + "\n\nКидай фото в чат с хэштегами #номер #вид.\nКоманды: /мой /топ /правила"
     await msg.answer(text)
 
 @dp.message(Command("правила"))
 async def cmd_rules(msg: Message):
-    r = await get_route()
-    text = "📸 ФОТООХОТА МЕСЯЦА\n\nМаршрут месяца: №" + str(r) + "\n\nКидай фото транспорта этого маршрута с двумя хэштегами:\n#" + str(r) + " #троллейбус\n\nВиды: троллейбус, трамвай, автобус, маршрутка.\nЗа каждый вид — 1 балл в день (максимум 4 в сутки).\nПовторы в тот же день не считаются.\n\n🏅 Ранняя пташка — первый, кто собрал все 4 вида в день.\n\nКоманды: /мой /топ"
+    text = "📸 ФОТООХОТА МЕСЯЦА\n\nМаршрут месяца: №" + str(ROUTE_NUMBER) + "\n\nКидай фото транспорта этого маршрута с двумя хэштегами:\n#" + str(ROUTE_NUMBER) + " #троллейбус\n\nВиды: троллейбус, трамвай, автобус, маршрутка.\nЗа каждый вид — 1 балл в день (максимум 4 в сутки).\nПовторы в тот же день не считаются.\n\n🏅 Ранняя пташка — первый, кто собрал все 4 вида в день.\n\nКоманды: /мой /топ"
     await msg.answer(text)
 
 @dp.message(Command("мой"))
 async def cmd_my(msg: Message):
     await save_user(msg.from_user.id, msg.from_user.full_name)
-    r = await get_route()
     pts = await month_points(msg.from_user.id)
     today_list = [t for t in ALL_TYPES if await already_today(msg.from_user.id, t)]
     done = " ".join(EMOJI[t] for t in today_list) or "пока ничего"
     eb_month = await early_bird_count(msg.from_user.id)
-    text = "👤 Твой прогресс\nМаршрут месяца: №" + str(r) + "\nБаллов за месяц: " + str(pts) + "\nЗасчитано сегодня: " + done
+    text = "👤 Твой прогресс\nМаршрут месяца: №" + str(ROUTE_NUMBER) + "\nБаллов за месяц: " + str(pts) + "\nЗасчитано сегодня: " + done
     if eb_month > 0:
         text = text + "\n🏅 Ранних пташек в этом месяце: " + str(eb_month)
     await msg.answer(text)
@@ -152,16 +132,7 @@ async def cmd_top(msg: Message):
 
 @dp.message(Command("маршрут"))
 async def cmd_route(msg: Message):
-    username = msg.from_user.username or ""
-    if "@" + username != ADMIN:
-        await msg.answer("Только админ может менять маршрут")
-        return
-    parts = msg.text.split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await msg.answer("Формат: /маршрут 17")
-        return
-    await set_route(int(parts[1]))
-    await msg.answer("✅ Маршрут месяца: №" + parts[1])
+    await msg.answer("Чтобы изменить маршрут, зайди в Render и поменяй переменную ROUTE_NUMBER в Environment Variables")
 
 @dp.message(F.photo)
 async def on_photo(msg: Message):
@@ -171,16 +142,15 @@ async def on_photo(msg: Message):
     if msg.chat.type in ("group", "supergroup"):
         await set_chat_id(msg.chat.id)
     await save_user(msg.from_user.id, msg.from_user.full_name)
-    r = await get_route()
     cap = msg.caption or ""
     tags = [t.lower() for t in re.findall(r"#(\w+)", cap)]
     num = next((t for t in tags if t.isdigit()), None)
     ttype = next((TYPES[t] for t in tags if t in TYPES), None)
     if not num or not ttype:
-        await msg.answer("👎 Неверные хэштеги. Формат: #" + str(r) + " #троллейбус")
+        await msg.answer("👎 Неверные хэштеги. Формат: #" + str(ROUTE_NUMBER) + " #троллейбус")
         return
-    if int(num) != r:
-        await msg.answer("👎 Неверный маршрут. Нужен #" + str(r))
+    if int(num) != ROUTE_NUMBER:
+        await msg.answer("👎 Неверный маршрут. Нужен #" + str(ROUTE_NUMBER))
         return
     if await already_today(msg.from_user.id, ttype):
         await msg.answer("🤔 " + EMOJI[ttype] + " уже был засчитан сегодня")
@@ -198,8 +168,7 @@ async def on_photo(msg: Message):
 
 async def main():
     await init_db()
-    await get_route()
-    print("Bot starting...")
+    print("Bot starting... Route: " + str(ROUTE_NUMBER))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
