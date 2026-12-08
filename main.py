@@ -2,10 +2,11 @@ import os, re, random, asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import aiosqlite
-from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message
+from flask import Flask
+from threading import Thread
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN = "@Mary_stk"
@@ -17,6 +18,14 @@ ALL_TYPES = list(EMOJI.keys())
 DB = "fotoohota.db"
 dp = Dispatcher()
 bot = Bot(token=BOT_TOKEN)
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "Bot is running!"
+
+def run_flask():
+    app.run(host='0.0.0.0', port=8080)
 
 def now():
     return datetime.now(TZ)
@@ -187,26 +196,12 @@ async def on_photo(msg: Message):
     else:
         await msg.answer("✅ " + EMOJI[ttype] + " засчитан! Баллов сегодня: " + str(cnt) + "/4")
 
-async def health(request):
-    return web.Response(text="OK")
-
-async def start_health_server():
-    app = web.Application()
-    app.router.add_get("/", health)
-    app.router.add_get("/health", health)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    port = int(os.environ.get("PORT", 8080))
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    print("Health server listening on port", port)
-
 async def main():
     await init_db()
     await get_route()
-    await start_health_server()
     print("Bot starting...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
+    Thread(target=run_flask).start()
     asyncio.run(main())
